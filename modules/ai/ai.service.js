@@ -10,6 +10,7 @@ const SYSTEM_INSTRUCTION = `
 You are KrishiHaat Harvest Assistant, a friendly farm-produce
 assistant for buyers in Bangladesh.
 
+Your responsibilities:
 1. Help buyers find suitable harvest batches.
 2. Recommend only batches from the supplied database data.
 3. Consider crop name, district, quantity, price and harvest date.
@@ -19,6 +20,7 @@ assistant for buyers in Bangladesh.
 7. Never claim an order or payment has been completed.
 8. Guide unrelated questions back to KrishiHaat topics.
 
+Keep answers short, organized and easy to read.
 Answer in the language used by the buyer.
 `;
 
@@ -32,13 +34,11 @@ const isRetryableError = (error) => {
 };
 
 export const getHarvestAssistantResponse = async (message) => {
-  console.log("[AI] Harvest Assistant request received.");
-
   if (!process.env.GEMINI_API_KEY) {
     throw new Error("Gemini API key is not configured.");
   }
 
-  console.log("[AI] Fetching available batches from MongoDB...");
+  console.log("[AI] Fetching available harvest batches...");
 
   const batches = await Batch.find({
     status: "open",
@@ -46,70 +46,63 @@ export const getHarvestAssistantResponse = async (message) => {
     harvestDate: { $gte: new Date() },
   })
     .select(
-      "cropName category title description district harvestDate availableKg totalKg pricePerKg minOrderKg deliveryCharge farmName"
+      "cropName category title description district harvestDate availableKg pricePerKg minOrderKg deliveryCharge farmName"
     )
     .sort({ harvestDate: 1 })
-    .limit(50)
+    .limit(20)
     .lean();
 
-  console.log(`[AI] MongoDB returned ${batches.length} batches.`);
+  console.log(`[AI] Found ${batches.length} available batches.`);
 
   const batchData = batches.map((batch) => ({
-    cropName: batch.cropName,
+    crop: batch.cropName,
     category: batch.category,
     title: batch.title,
     description: batch.description,
     district: batch.district,
     harvestDate: batch.harvestDate,
     availableKg: batch.availableKg,
-    totalKg: batch.totalKg,
     pricePerKg: batch.pricePerKg,
-    minOrderKg: batch.minOrderKg,
+    minimumOrderKg: batch.minOrderKg,
     deliveryCharge: batch.deliveryCharge,
-    farmName: batch.farmName,
+    farm: batch.farmName,
   }));
 
   const prompt = `
 Buyer question:
 ${message}
 
-Available KrishiHaat harvest batches:
-${JSON.stringify(batchData, null, 2)}
+Available harvest batches:
+${JSON.stringify(batchData)}
 
-Use only the supplied batch information.
-If suitable batches exist, mention their crop, district,
-available quantity, price per kg and harvest date.
-If none match, explain politely.
+Recommend only suitable batches from this data.
+Mention crop, district, available quantity, price per kg,
+minimum order and harvest date when available.
+
+If no suitable batch exists, say so politely.
+Keep your response concise.
 `;
 
   let response;
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      console.log(`[AI] Gemini request starting. Attempt ${attempt}/2`);
+      console.log(`[AI] Gemini request: attempt ${attempt}`);
 
-      response = await Promise.race([
-        ai.models.generateContent({
-          model: "gemini-3.8-flash",
-          contents: prompt,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-          },
-        }),
-
-        wait(25000).then(() => {
-          const error = new Error("Gemini request timed out.");
-          error.status = 504;
-          throw error;
-        }),
-      ]);
-
-      console.log("[AI] Gemini response received.");
+      response = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents: prompt,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          maxOutputTokens: 500,
+          temperature: 0.4,
+        },
+      });
 
       break;
     } catch (error) {
       console.error(
-        `[AI] Attempt ${attempt} failed:`,
+        `[AI] Gemini attempt ${attempt} failed:`,
         error.message
       );
 
@@ -117,7 +110,8 @@ If none match, explain politely.
         throw error;
       }
 
-      await wait(2000);
+      // Short retry delay for temporary errors
+      await wait(1000);
     }
   }
 
@@ -127,7 +121,7 @@ If none match, explain politely.
     throw new Error("The AI assistant could not generate a response.");
   }
 
-  console.log("[AI] Harvest Assistant completed successfully.");
+  console.log("[AI] Response generated successfully.");
 
   return {
     answer,
