@@ -26,12 +26,25 @@ Your responsibilities:
 Answer in the language used by the buyer.
 `;
 
+const wait = (milliseconds) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const isRetryableError = (error) => {
+  const status = Number(error.status || error.code);
+
+  return (
+    status === 503 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502
+  );
+};
+
 export const getHarvestAssistantResponse = async (message) => {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error("Gemini API key is not configured.");
   }
 
-  // Fetch currently available harvest batches from MongoDB
   const batches = await Batch.find({
     status: "open",
     availableKg: { $gt: 0 },
@@ -74,15 +87,36 @@ available quantity, price per kg and harvest date.
 If no suitable batch is available, explain that politely.
 `;
 
-  const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
-    contents: prompt,
-    config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
-    },
-  });
+  let response;
 
-  const answer = response.text;
+  // Maximum 2 attempts
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      response = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents: prompt,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+        },
+      });
+
+      break;
+    } catch (error) {
+      console.error(
+        `Gemini API attempt ${attempt} failed:`,
+        error.message
+      );
+
+      if (!isRetryableError(error) || attempt === 2) {
+        throw error;
+      }
+
+      // Wait before retrying
+      await wait(2000);
+    }
+  }
+
+  const answer = response?.text;
 
   if (!answer) {
     throw new Error("The AI assistant could not generate a response.");
