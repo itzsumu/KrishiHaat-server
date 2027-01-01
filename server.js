@@ -1,4 +1,3 @@
-
 import "dotenv/config";
 
 import express from "express";
@@ -14,6 +13,7 @@ import createBatchRoutes from "./modules/batches/batch.routes.js";
 import createOrderRoutes from "./modules/orders/order.routes.js";
 import createPaymentRoutes from "./modules/payments/payment.routes.js";
 import createUserRoutes from "./modules/users/user.routes.js";
+import createAiRoutes from "./modules/ai/ai.routes.js";
 
 const app = express();
 
@@ -49,11 +49,13 @@ const startServer = async () => {
   app.use("/api/orders", createOrderRoutes(auth));
   app.use("/api/payments", createPaymentRoutes(auth));
   app.use("/api/users", createUserRoutes(auth));
+  app.use("/api/ai", createAiRoutes(auth));
 
   app.listen(PORT, () => {
     console.log(`KrishiHaat Server running on port ${PORT}`);
     console.log("Better Auth initialized successfully");
     console.log("All API routes initialized successfully");
+    console.log("AI Assistant routes initialized successfully");
   });
 };
 
