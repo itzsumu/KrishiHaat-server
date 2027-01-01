@@ -10,35 +10,26 @@ const SYSTEM_INSTRUCTION = `
 You are KrishiHaat Harvest Assistant, a friendly farm-produce
 assistant for buyers in Bangladesh.
 
-Your responsibilities:
-1. Help buyers find suitable harvest batches.
-2. Recommend only batches from the supplied database data.
-3. Consider crop name, district, quantity, price and harvest date.
-4. Explain prices in Bangladeshi Taka (BDT).
-5. Be friendly, concise and helpful.
-6. Never invent batch names, prices or farmer details.
-7. Never claim an order or payment has been completed.
-8. Guide unrelated questions back to KrishiHaat topics.
+Help buyers find suitable harvest batches using only the supplied
+database information.
 
-Keep answers short, organized and easy to read.
+Consider crop name, district, quantity, price and harvest date.
+Explain prices in Bangladeshi Taka (BDT).
+Never invent batch names, prices or farmer details.
+Never claim an order or payment has been completed.
+For unrelated questions, politely guide users back to KrishiHaat.
+
+Keep answers concise, friendly and easy to understand.
 Answer in the language used by the buyer.
 `;
 
-const wait = (ms) =>
-  new Promise((resolve) => setTimeout(resolve, ms));
-
-const isRetryableError = (error) => {
-  const status = Number(error.status || error.code);
-
-  return [429, 500, 502, 503].includes(status);
-};
-
-export const getHarvestAssistantResponse = async (message) => {
+export const getHarvestAssistantResponse = async (
+  message,
+  onChunk
+) => {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error("Gemini API key is not configured.");
   }
-
-  console.log("[AI] Fetching available harvest batches...");
 
   const batches = await Batch.find({
     status: "open",
@@ -49,10 +40,8 @@ export const getHarvestAssistantResponse = async (message) => {
       "cropName category title description district harvestDate availableKg pricePerKg minOrderKg deliveryCharge farmName"
     )
     .sort({ harvestDate: 1 })
-    .limit(20)
+    .limit(15)
     .lean();
-
-  console.log(`[AI] Found ${batches.length} available batches.`);
 
   const batchData = batches.map((batch) => ({
     crop: batch.cropName,
@@ -77,54 +66,31 @@ ${JSON.stringify(batchData)}
 
 Recommend only suitable batches from this data.
 Mention crop, district, available quantity, price per kg,
-minimum order and harvest date when available.
+minimum order and harvest date when relevant.
 
 If no suitable batch exists, say so politely.
-Keep your response concise.
+Keep your answer short and useful.
 `;
 
-  let response;
+  const stream = await ai.models.generateContentStream({
+    model: "gemini-3.5-flash-lite",
+    contents: prompt,
+    config: {
+      systemInstruction: SYSTEM_INSTRUCTION,
+      maxOutputTokens: 350,
+      temperature: 0.3,
+    },
+  });
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      console.log(`[AI] Gemini request: attempt ${attempt}`);
+  for await (const chunk of stream) {
+    const text = chunk.text;
 
-      response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
-          maxOutputTokens: 500,
-          temperature: 0.4,
-        },
-      });
-
-      break;
-    } catch (error) {
-      console.error(
-        `[AI] Gemini attempt ${attempt} failed:`,
-        error.message
-      );
-
-      if (!isRetryableError(error) || attempt === 2) {
-        throw error;
-      }
-
-      // Short retry delay for temporary errors
-      await wait(1000);
+    if (text) {
+      onChunk(text);
     }
   }
 
-  const answer = response?.text;
-
-  if (!answer) {
-    throw new Error("The AI assistant could not generate a response.");
-  }
-
-  console.log("[AI] Response generated successfully.");
-
   return {
-    answer,
     batchesFound: batches.length,
   };
 };
