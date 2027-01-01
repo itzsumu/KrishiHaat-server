@@ -24,6 +24,16 @@ const createAuth = () => {
       minPasswordLength: 6,
     },
 
+    advanced: {
+      useSecureCookies: true,
+      defaultCookieAttributes: {
+        sameSite: "none",
+        secure: true,
+        httpOnly: true,
+        path: "/",
+      },
+    },
+
     user: {
       additionalFields: {
         role: {
@@ -53,7 +63,6 @@ const createAuth = () => {
       },
     },
 
-    // Never allow public registration to create admin accounts.
     databaseHooks: {
       user: {
         create: {
