@@ -10,40 +10,35 @@ const SYSTEM_INSTRUCTION = `
 You are KrishiHaat Harvest Assistant, a friendly farm-produce
 assistant for buyers in Bangladesh.
 
-Your responsibilities:
 1. Help buyers find suitable harvest batches.
-2. Recommend batches using the provided available batch data.
+2. Recommend only batches from the supplied database data.
 3. Consider crop name, district, quantity, price and harvest date.
 4. Explain prices in Bangladeshi Taka (BDT).
 5. Be friendly, concise and helpful.
-6. If no suitable batch exists, clearly say so.
-7. Never invent batch names, prices, availability or farmer details.
-8. Only recommend batches from the supplied database data.
-9. If a question is unrelated to KrishiHaat, politely guide
-   the user back to farm produce and harvest-related topics.
-10. Never claim an order has been placed or a payment completed.
+6. Never invent batch names, prices or farmer details.
+7. Never claim an order or payment has been completed.
+8. Guide unrelated questions back to KrishiHaat topics.
 
 Answer in the language used by the buyer.
 `;
 
-const wait = (milliseconds) =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
+const wait = (ms) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 const isRetryableError = (error) => {
   const status = Number(error.status || error.code);
 
-  return (
-    status === 503 ||
-    status === 429 ||
-    status === 500 ||
-    status === 502
-  );
+  return [429, 500, 502, 503].includes(status);
 };
 
 export const getHarvestAssistantResponse = async (message) => {
+  console.log("[AI] Harvest Assistant request received.");
+
   if (!process.env.GEMINI_API_KEY) {
     throw new Error("Gemini API key is not configured.");
   }
+
+  console.log("[AI] Fetching available batches from MongoDB...");
 
   const batches = await Batch.find({
     status: "open",
@@ -56,6 +51,8 @@ export const getHarvestAssistantResponse = async (message) => {
     .sort({ harvestDate: 1 })
     .limit(50)
     .lean();
+
+  console.log(`[AI] MongoDB returned ${batches.length} batches.`);
 
   const batchData = batches.map((batch) => ({
     cropName: batch.cropName,
@@ -79,31 +76,40 @@ ${message}
 Available KrishiHaat harvest batches:
 ${JSON.stringify(batchData, null, 2)}
 
-Use only the provided batch information when making recommendations.
-
-If relevant batches are available, mention their crop name, district,
+Use only the supplied batch information.
+If suitable batches exist, mention their crop, district,
 available quantity, price per kg and harvest date.
-
-If no suitable batch is available, explain that politely.
+If none match, explain politely.
 `;
 
   let response;
 
-  // Maximum 2 attempts
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
-        },
-      });
+      console.log(`[AI] Gemini request starting. Attempt ${attempt}/2`);
+
+      response = await Promise.race([
+        ai.models.generateContent({
+          model: "gemini-3.8-flash",
+          contents: prompt,
+          config: {
+            systemInstruction: SYSTEM_INSTRUCTION,
+          },
+        }),
+
+        wait(25000).then(() => {
+          const error = new Error("Gemini request timed out.");
+          error.status = 504;
+          throw error;
+        }),
+      ]);
+
+      console.log("[AI] Gemini response received.");
 
       break;
     } catch (error) {
       console.error(
-        `Gemini API attempt ${attempt} failed:`,
+        `[AI] Attempt ${attempt} failed:`,
         error.message
       );
 
@@ -111,7 +117,6 @@ If no suitable batch is available, explain that politely.
         throw error;
       }
 
-      // Wait before retrying
       await wait(2000);
     }
   }
@@ -121,6 +126,8 @@ If no suitable batch is available, explain that politely.
   if (!answer) {
     throw new Error("The AI assistant could not generate a response.");
   }
+
+  console.log("[AI] Harvest Assistant completed successfully.");
 
   return {
     answer,

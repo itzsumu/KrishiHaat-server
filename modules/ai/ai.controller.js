@@ -2,6 +2,8 @@
 import { getHarvestAssistantResponse } from "./ai.service.js";
 
 export const chatWithHarvestAssistant = async (req, res) => {
+  console.log("[AI Controller] Chat endpoint reached.");
+
   try {
     const { message } = req.body || {};
 
@@ -19,7 +21,11 @@ export const chatWithHarvestAssistant = async (req, res) => {
       });
     }
 
+    console.log("[AI Controller] Calling AI service...");
+
     const result = await getHarvestAssistantResponse(message.trim());
+
+    console.log("[AI Controller] Sending successful response.");
 
     return res.status(200).json({
       success: true,
@@ -28,23 +34,28 @@ export const chatWithHarvestAssistant = async (req, res) => {
       batchesFound: result.batchesFound,
     });
   } catch (error) {
-    console.error("Harvest Assistant Error:", error);
+    console.error("[AI Controller] Error:", error);
 
     const status = Number(error.status || error.code);
 
     if (status === 429) {
       return res.status(429).json({
         success: false,
-        message:
-          "The AI assistant is receiving too many requests right now. Please try again shortly.",
+        message: "The AI assistant is busy. Please try again shortly.",
       });
     }
 
     if (status === 503) {
       return res.status(503).json({
         success: false,
-        message:
-          "Our AI assistant is temporarily busy. Please try again in a little while.",
+        message: "Our AI assistant is temporarily unavailable. Please try again later.",
+      });
+    }
+
+    if (status === 504) {
+      return res.status(504).json({
+        success: false,
+        message: "The AI assistant took too long to respond. Please try again.",
       });
     }
 
@@ -57,8 +68,7 @@ export const chatWithHarvestAssistant = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message:
-        "Sorry, the AI assistant could not process your message. Please try again.",
+      message: "Sorry, the AI assistant could not process your message. Please try again.",
     });
   }
 };
